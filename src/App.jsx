@@ -23,11 +23,56 @@ export default function App() {
   const [active, setActive] = useState('AI Chat');
   const [message, setMessage] = useState('');
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [messages, setMessages] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
-  function sendMessage() {
-    if (!message.trim()) return;
-    alert('AI connection will be added in the next step.');
+  async function sendMessage() {
+    const text = message.trim();
+
+    if (!text || loading) return;
+
+    const updatedMessages = [
+      ...messages,
+      { role: 'user', content: text }
+    ];
+
+    setMessages(updatedMessages);
     setMessage('');
+    setLoading(true);
+    setError('');
+
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messages: updatedMessages
+        })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'AI connection failed');
+      }
+
+      if (!data.reply) {
+        throw new Error('AI returned an empty response');
+      }
+
+      setMessages([
+        ...updatedMessages,
+        { role: 'assistant', content: data.reply }
+      ]);
+
+    } catch (err) {
+      setError(err.message || 'Something went wrong. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -44,7 +89,12 @@ export default function App() {
           </button>
         </div>
 
-        <button className="new-chat" onClick={() => setActive('AI Chat')}>
+        <button className="new-chat" onClick={() => {
+          setActive('AI Chat');
+          setMessages([]);
+          setError('');
+          setMessage('');
+        }}>
           <Plus size={18}/> New Conversation
         </button>
 
@@ -124,7 +174,9 @@ export default function App() {
               <div className="voice-button"><Mic size={31}/></div>
             </div>
             <h3 className="voice-title">Talk to Maddy</h3>
-            <p className="voice-desc">Voice assistant and wake word “Maddy” will be connected in a later step.</p>
+            <p className="voice-desc">
+              Voice assistant and wake word “Maddy” will be connected in a later step.
+            </p>
             <button className="voice-start" onClick={() => setActive('Voice Assistant')}>
               <Mic size={17}/> Open Voice Assistant
             </button>
@@ -162,19 +214,75 @@ export default function App() {
                 <p>Start a conversation with your AI assistant.</p>
               </div>
             </div>
+
+            {messages.length > 0 && (
+              <div style={{
+                maxHeight: '350px',
+                overflowY: 'auto',
+                padding: '15px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px'
+              }}>
+                {messages.map((item, index) => (
+                  <div
+                    key={index}
+                    style={{
+                      alignSelf: item.role === 'user' ? 'flex-end' : 'flex-start',
+                      maxWidth: '85%',
+                      padding: '12px 16px',
+                      borderRadius: '12px',
+                      background: item.role === 'user'
+                        ? '#1749a3'
+                        : '#18243a',
+                      color: '#ffffff',
+                      whiteSpace: 'pre-wrap',
+                      overflowWrap: 'anywhere'
+                    }}
+                  >
+                    <strong style={{display:'block', marginBottom:'5px'}}>
+                      {item.role === 'user' ? 'You' : 'Maddy AI'}
+                    </strong>
+                    {item.content}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {loading && (
+              <p style={{padding:'12px', color:'#8da9d8'}}>
+                Maddy is thinking...
+              </p>
+            )}
+
+            {error && (
+              <p style={{padding:'10px', color:'#ff7777'}}>
+                Error: {error}
+              </p>
+            )}
+
             <div className="chat-input">
-              <button className="attach-button"><Paperclip size={19}/></button>
+              <button className="attach-button" type="button">
+                <Paperclip size={19}/>
+              </button>
               <input
                 value={message}
                 onChange={e => setMessage(e.target.value)}
                 onKeyDown={e => e.key === 'Enter' && sendMessage()}
                 placeholder="Message Maddy..."
+                disabled={loading}
               />
-              <button className="send-button" onClick={sendMessage}>
+              <button
+                className="send-button"
+                onClick={sendMessage}
+                disabled={loading || !message.trim()}
+              >
                 <Send size={18}/>
               </button>
             </div>
-            <p className="input-note">MADDY AI can make mistakes. Verify important information.</p>
+            <p className="input-note">
+              MADDY AI can make mistakes. Verify important information.
+            </p>
           </div>
 
           <footer>© 2026 MADDY AI · Your personal intelligent workspace</footer>
@@ -183,3 +291,4 @@ export default function App() {
     </div>
   );
 }
+
