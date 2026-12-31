@@ -2,6 +2,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    // Backend health check
     if (url.pathname === "/api/health") {
       return Response.json({
         ok: true,
@@ -9,11 +10,23 @@ export default {
       });
     }
 
+    // AI Chat API
     if (url.pathname === "/api/chat" && request.method === "POST") {
       try {
+        // Safe diagnostics: never print the secret itself
+        console.log(
+          "AI_API_KEY available:",
+          Boolean(env.AI_API_KEY)
+        );
+
+        console.log(
+          "AI_BASE_URL available:",
+          Boolean(env.AI_BASE_URL)
+        );
+
         if (!env.AI_API_KEY) {
           return Response.json({
-            error: "AI API key is missing"
+            error: "AI_API_KEY is missing in Worker Runtime Secrets"
           }, { status: 503 });
         }
 
@@ -25,8 +38,12 @@ export default {
           }, { status: 400 });
         }
 
+        const baseURL = (
+          env.AI_BASE_URL || "https://openrouter.ai/api/v1"
+        ).replace(/\/+$/, "");
+
         const response = await fetch(
-          `${env.AI_BASE_URL || "https://openrouter.ai/api/v1"}/chat/completions`,
+          `${baseURL}/chat/completions`,
           {
             method: "POST",
             headers: {
@@ -40,7 +57,8 @@ export default {
               messages: [
                 {
                   role: "system",
-                  content: "You are Maddy AI, a helpful personal assistant. Reply in Tamil or English according to the user's language."
+                  content:
+                    "You are Maddy AI, a helpful personal assistant. Reply in Tamil or English according to the user's language."
                 },
                 ...body.messages
               ]
@@ -51,22 +69,31 @@ export default {
         const data = await response.json();
 
         if (!response.ok) {
+          console.error("OpenRouter error:", data);
+
           return Response.json({
-            error: data.error?.message || "AI provider error"
+            error:
+              data.error?.message ||
+              `AI provider error (${response.status})`
           }, { status: response.status });
         }
 
         return Response.json({
-          reply: data.choices?.[0]?.message?.content || "No response received."
+          reply:
+            data.choices?.[0]?.message?.content ||
+            "No response received."
         });
 
       } catch (error) {
+        console.error("Backend error:", error);
+
         return Response.json({
           error: error.message || "Backend error"
         }, { status: 500 });
       }
     }
 
+    // Serve website files
     return env.ASSETS.fetch(request);
   }
 };
