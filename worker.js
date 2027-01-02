@@ -1,101 +1,158 @@
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // Backend health check
-    if (url.pathname === "/api/health") {
-      return Response.json({
-        ok: true,
-        message: "Maddy AI Backend Ready"
+    // CORS
+    const corsHeaders = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    };
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: corsHeaders,
       });
     }
 
-    // AI Chat API
+    const json = (data, status = 200) =>
+      new Response(JSON.stringify(data), {
+        status,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "application/json",
+        },
+      });
+
+    // Health check
+    if (url.pathname === "/api/health") {
+      return json({
+        ok: true,
+        message: "Maddy AI Backend Ready",
+        apiKeyConfigured: Boolean(env.AI_API_KEY),
+        baseUrlConfigured: Boolean(env.AI_BASE_URL),
+      });
+    }
+
+    // AI Chat
     if (url.pathname === "/api/chat" && request.method === "POST") {
       try {
-        // Safe diagnostics: never print the secret itself
-        console.log(
-          "AI_API_KEY available:",
-          Boolean(env.AI_API_KEY)
-        );
+        // Check API key
+        const apiKey = env.AI_API_KEY;
 
-        console.log(
-          "AI_BASE_URL available:",
-          Boolean(env.AI_BASE_URL)
-        );
-
-        if (!env.AI_API_KEY) {
-          return Response.json({
-            error: "AI_API_KEY is missing in Worker Runtime Secrets"
-          }, { status: 503 });
+        if (!apiKey || !String(apiKey).trim()) {
+          return json({
+            error: "AI_API_KEY is missing. Check Cloudflare Worker Secrets.",
+          }, 503);
         }
 
-        const body = await request.json();
+        // Read request body
+        let body;
 
-        if (!Array.isArray(body.messages)) {
-          return Response.json({
-            error: "Invalid messages"
-          }, { status: 400 });
+        try {
+          body = await request.json();
+        } catch {
+          return json({
+            error: "Invalid JSON request body.",
+          }, 400);
         }
 
+        if (!Array.isArray(body.messages) || body.messages.length === 0) {
+          return json({
+            error: "Messages are missing or invalid.",
+          }, 400);
+        }
+
+        // OpenRouter configuration
         const baseURL = (
           env.AI_BASE_URL || "https://openrouter.ai/api/v1"
         ).replace(/\/+$/, "");
 
-        const response = await fetch(
+        const model = env.AI_MODEL || "openrouter/free";
+
+        // OpenRouter request
+        const aiResponse = await fetch(
           `${baseURL}/chat/completions`,
           {
             method: "POST",
             headers: {
-              "Authorization": `Bearer ${env.AI_API_KEY}`,
+              "Authorization": `Bearer ${String(apiKey).trim()}`,
               "Content-Type": "application/json",
               "HTTP-Referer": url.origin,
-              "X-Title": "Maddy AI"
+              "X-Title": "Maddy AI",
             },
             body: JSON.stringify({
-              model: env.AI_MODEL || "openrouter/free",
+              model,
               messages: [
                 {
                   role: "system",
                   content:
-                    "You are Maddy AI, a helpful personal assistant. Reply in Tamil or English according to the user's language."
+                    "You are Maddy AI, a friendly and professional AI assistant. Reply in Tamil when the user writes Tamil, and English when the user writes English. Give clear and helpful answers.",
                 },
-                ...body.messages
-              ]
-            })
+                ...body.messages,
+              ],
+            }),
           }
         );
 
-        const data = await response.json();
+        // Read provider response
+        const responseText = await aiResponse.text();
 
-        if (!response.ok) {
-          console.error("OpenRouter error:", data);
+        let data;
 
-          return Response.json({
-            error:
-              data.error?.message ||
-              `AI provider error (${response.status})`
-          }, { status: response.status });
+        try {
+          data = JSON.parse(responseText);
+        } catch {
+          return json({
+            error: "AI provider returned an invalid response.",
+            status: aiResponse.status,
+          }, 502);
         }
 
-        return Response.json({
-          reply:
-            data.choices?.[0]?.message?.content ||
-            "No response received."
+        // Provider errors
+        if (!aiResponse.ok) {
+          console.error("OpenRouter HTTP status:", aiResponse.status);
+          console.error("OpenRouter error:", data.error?.message || "Unknown error");
+
+          return json({
+            error:
+              data.error?.message ||
+              `OpenRouter error: ${aiResponse.status}`,
+          }, aiResponse.status);
+        }
+
+        // Extract AI reply
+        const reply = data.choices?.[0]?.message?.content;
+
+        if (!reply) {
+          return json({
+            error: "AI response is empty.",
+          }, 502);
+        }
+
+        return json({
+          success: true,
+          reply,
         });
 
       } catch (error) {
-        console.error("Backend error:", error);
+        console.error("Maddy AI Backend Error:", error.message);
 
-        return Response.json({
-          error: error.message || "Backend error"
-        }, { status: 500 });
+        return json({
+          error: error.message || "Internal server error.",
+        }, 500);
       }
     }
 
-    // Serve website files
-    return env.ASSETS.fetch(request);
-  }
-};
+    // Unknown API route
+    if (url.pathname.startsWith("/api/")) {
+      return json({
+        error: "API route not found.",
+      }, 404);
+    }
 
+    // Serve frontend website
+    return env.ASSETS.fetch(request);
+  },
+};
